@@ -58,6 +58,7 @@ $clockTask = {
     }
 }
 $ErrorActionPreference='Stop'
+$clickExe=$null
 $mutex=[Threading.Mutex]::new($false,'Local\PCLAprilLauncher')
 if (!$mutex.WaitOne(0)) {throw '已有任务运行中。'}
 try {
@@ -70,6 +71,19 @@ try {
     $log=Join-Path $dir 'PCL\Log1.txt'
     if (Get-Process | Where-Object {$_.Path -eq $exe}) {throw '请先退出 PCL，再运行此脚本。'}
     if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {throw '请使用普通权限运行此脚本。'}
+    Write-Host '自动点击也可能启动 Minecraft。请确认可以启动游戏。'
+    $autoClick = (Read-Host '尝试自动点击移动的启动按钮？输入 Y 开启，直接回车手动点击') -eq 'Y'
+    $clickExe = $null
+    if ($autoClick) {
+        try {
+            $runtime = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+            $compiler = Join-Path $runtime 'csc.exe'
+            $src = Join-Path $PSScriptRoot 'AprilClick.cs'
+            $bin = Join-Path ([IO.Path]::GetTempPath()) ("PCL-April-" + [Guid]::NewGuid().ToString('N') + ".exe")
+            & $compiler /nologo /target:winexe "/out:$bin" "/r:${runtime}WPF\UIAutomationClient.dll" "/r:${runtime}WPF\UIAutomationTypes.dll" "/r:${runtime}WPF\WindowsBase.dll" $src
+            if ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($bin)) { $clickExe = $bin }
+        } catch { Write-Host '未能编译点击助手，将使用手动模式。' }
+    }
     Write-Host '将临时把系统时间设为本年 4 月 1 日中午，约 8 秒后自动恢复。请勿关机。'
     $original=[DateTime]::UtcNow
     $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -91,7 +105,19 @@ try {
         Write-Host '已核对系统时间。'
     }
     if (!$p -or $p.HasExited) {throw '未能在 4 月 1 日启动 PCL。'}
-    Write-Host '若出现小白旗，请点击会移动的启动按钮，不要点白旗。该操作也可能启动游戏。'
+    $clicked = $false
+    if ($clickExe) {
+        Write-Host '正在识别移动按钮，请保持 PCL 在前台，暂时不要移动鼠标。'
+        try {
+            $clicker=Start-Process -FilePath $clickExe -ArgumentList "$($p.Id) `"$exe`"" -PassThru
+            if (!$clicker.WaitForExit(6000)) {
+                $clicker.Kill()
+                $clicker.WaitForExit()
+            } else { $clicked = $clicker.ExitCode -eq 0 }
+        } catch { Write-Host '点击助手未完成。' }
+    }
+    if ($clicked) { Write-Host '已尝试点击一次，等待解锁日志。如果按钮还在移动，可手动补点。' }
+    else { Write-Host '若出现小白旗，请手动点击会移动的启动按钮，不要点白旗。该操作也可能启动游戏。' }
     $timer.Restart()
     while (!$p.HasExited -and $timer.Elapsed.TotalSeconds -lt 180) {
         if ([IO.File]::Exists($log)) {
@@ -107,4 +133,8 @@ try {
         Start-Sleep -Milliseconds 500
     }
     Write-Host '未检测到解锁日志，请在设置的个性化页面确认。'
-} finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+} finally {
+    if ($clickExe -and $clickExe -eq $bin) { Remove-Item -LiteralPath $clickExe -ErrorAction SilentlyContinue }
+    $mutex.ReleaseMutex(); $mutex.Dispose()
+}
+
