@@ -4,21 +4,21 @@ $configPath=Join-Path $PSScriptRoot 'config.json'
 
 function Test-LauncherPath($path) {
     return ($path -is [string] -and $path -match '^[A-Za-z]:\\' -and
-        [IO.Path]::GetFileName($path) -ieq 'PCL2.exe' -and [IO.File]::Exists($path))
+        [IO.Path]::GetExtension($path) -ieq '.exe' -and [IO.File]::Exists($path))
 }
 
 function Select-LauncherFile {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.OpenFileDialog
     try {
-        $dialog.Title = '请选择 PCL2.exe（取消将退出）'
-        $dialog.Filter = 'PCL2 启动器 (PCL2.exe)|PCL2.exe|可执行文件 (*.exe)|*.exe'
+        $dialog.Title = '请选择 PCL 启动器（*.exe）（取消将退出）'
+        $dialog.Filter = '可执行文件 (*.exe)|*.exe'
         $dialog.InitialDirectory = $PSScriptRoot
         $dialog.RestoreDirectory = $true
         $dialog.CheckFileExists = $true
         while ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) {
             if (Test-LauncherPath $dialog.FileName) { return $dialog.FileName }
-            [void][Windows.Forms.MessageBox]::Show('请选择本机磁盘上的 PCL2.exe。','文件不匹配')
+            [void][Windows.Forms.MessageBox]::Show('请选择本机磁盘上的 .exe 文件。','文件不匹配')
         }
     } finally { $dialog.Dispose() }
 }
@@ -58,7 +58,7 @@ function CheckLog([string]$body){
  return 'waiting'
 }
 function GetLauncher {
- $list=@(Get-Process -Name PCL2 -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})
+ $list=@(Get-Process -Name ([WildcardPattern]::Escape([IO.Path]::GetFileNameWithoutExtension($exe))) -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})
  if($list.Count -gt 1){throw '有多个 PCL2 实例，请只保留一个。'}
  if($list.Count){return $list[0]}
 }
