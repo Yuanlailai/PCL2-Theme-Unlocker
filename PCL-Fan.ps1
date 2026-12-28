@@ -1,8 +1,43 @@
 ﻿param([int]$Limit=99,[switch]$CheckOnly)
 $ErrorActionPreference='Stop'
-$exe='E:\PCL2\PCL2.exe'
-$dir=Split-Path $exe
-$log=Join-Path $dir 'PCL\Log1.txt'
+$configPath=Join-Path $PSScriptRoot 'config.json'
+
+function Test-LauncherPath($path) {
+    return ($path -is [string] -and $path -match '^[A-Za-z]:\\' -and
+        [IO.Path]::GetFileName($path) -ieq 'PCL2.exe' -and [IO.File]::Exists($path))
+}
+
+function Select-LauncherFile {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object System.Windows.Forms.OpenFileDialog
+    try {
+        $dialog.Title = '请选择 PCL2.exe（取消将退出）'
+        $dialog.Filter = 'PCL2 启动器 (PCL2.exe)|PCL2.exe|可执行文件 (*.exe)|*.exe'
+        $dialog.InitialDirectory = $PSScriptRoot
+        $dialog.RestoreDirectory = $true
+        $dialog.CheckFileExists = $true
+        while ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) {
+            if (Test-LauncherPath $dialog.FileName) { return $dialog.FileName }
+            [void][Windows.Forms.MessageBox]::Show('请选择本机磁盘上的 PCL2.exe。','文件不匹配')
+        }
+    } finally { $dialog.Dispose() }
+}
+
+function Get-LauncherPath {
+    if ([IO.File]::Exists($configPath)) {
+        try {
+            $saved = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+            if (Test-LauncherPath $saved.launcherPath) { return $saved.launcherPath }
+        } catch { }
+        Write-Host '配置无效或启动器已移动，请重新选择。'
+    }
+    $selected = Select-LauncherFile
+    if (!$selected) { return }
+    $json = @{ launcherPath = $selected } | ConvertTo-Json
+    [IO.File]::WriteAllText($configPath, $json, [Text.Encoding]::UTF8)
+    Write-Host '启动器路径已保存至 config.json。'
+    return $selected
+}
 $status=Join-Path $PSScriptRoot 'progress.txt'
 $stopFile=Join-Path $PSScriptRoot 'STOP'
 $lock=[Threading.Mutex]::new($false,'Local\PCL2FanLauncher99')
@@ -28,10 +63,13 @@ function GetLauncher {
  if($list.Count){return $list[0]}
 }
 try{
- if(!(Test-Path -LiteralPath $exe)){throw '找不到 PCL2.exe'}
+ $exe=Get-LauncherPath
+ if(!$exe){Write-Host '已取消选择，未启动 PCL2。';return}
+ $dir=[IO.Path]::GetDirectoryName($exe)
+ $log=Join-Path $dir 'PCL\Log1.txt'
  if($CheckOnly){Write-Host (CheckLog (ReadLaunchLog));return}
  if(Test-Path -LiteralPath $stopFile){Report '发现 STOP 文件。请先移走它再运行。';return}
- if((Test-Path $status) -and (Select-String -LiteralPath $status -SimpleMatch 'SUCCESS' -Quiet)){Write-Host '已有成功记录，跳过重复运行。';return}
+ if((Test-Path -LiteralPath $status) -and (Select-String -LiteralPath $status -SimpleMatch 'SUCCESS' -Quiet)){Write-Host '已有成功记录，跳过重复运行。';return}
  $p=GetLauncher
  Report '开始累计启动次数。双击 Stop.cmd 可停止。'
  for($i=0;$i -le $Limit;$i++){
@@ -45,7 +83,7 @@ try{
     $state=CheckLog $body
     if($state -eq 'done'){Report "SUCCESS 铁杆粉已解锁，本轮重开 $i 次。";return}
     if($state -eq 'busy'){throw '检测到弹窗或操作，已暂停并保留启动器。'}
-    if($state -eq 'ready' -and (Get-Item $log).LastWriteTime -ge $p.StartTime.AddSeconds(-1) -and ((Get-Date)-$p.StartTime).TotalSeconds -ge 3){break}
+    if($state -eq 'ready' -and (Get-Item -LiteralPath $log).LastWriteTime -ge $p.StartTime.AddSeconds(-1) -and ((Get-Date)-$p.StartTime).TotalSeconds -ge 3){break}
     Start-Sleep -Milliseconds 350
    }while((Get-Date) -lt $deadline)
    if((Get-Date) -ge $deadline){throw '等待启动器加载超时。'}
